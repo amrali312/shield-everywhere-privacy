@@ -1,0 +1,86 @@
+name: Build APK and AAB
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip the project
+        run: unzip -q "$(ls *.zip | head -n 1)"
+
+      - name: Check APP_KEY secret
+        env:
+          APP_KEY: ${{ secrets.APP_KEY }}
+        run: |
+          if [ -z "$APP_KEY" ]; then
+            echo "Missing secret APP_KEY"
+            exit 1
+          fi
+
+      - name: Put APP_KEY into the build
+        env:
+          APP_KEY: ${{ secrets.APP_KEY }}
+        run: sed -i "s/PUT_YOUR_APP_KEY_HERE/${APP_KEY}/" ShieldCard/app/src/main/java/com/ades/shield/Config.java
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install the Android 16 SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Build debug APK
+        working-directory: ShieldCard
+        run: |
+          set -o pipefail
+          gradle assembleDebug -Pvc=${{ github.run_number }} --no-daemon --console=plain 2>&1 | tee ../build.log
+
+      - name: Build signed bundle for Google Play (only when the keystore secret exists)
+        working-directory: ShieldCard
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "No KEYSTORE_BASE64 secret: skipping the bundle"
+            exit 0
+          fi
+          set -o pipefail
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          export KEYSTORE_FILE="$RUNNER_TEMP/upload.jks"
+          gradle bundleRelease -Pvc=${{ github.run_number }} --no-daemon --console=plain 2>&1 | tee -a ../build.log
+
+      - name: Show the build errors
+        if: failure()
+        run: |
+          grep -E "error:|What went wrong|Execution failed|Could not resolve|AAPT|Duplicate class|SDK location|license" build.log | head -8 | while IFS= read -r line; do echo "::error::${line}"; done || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shield-card-apk
+          path: ShieldCard/app/build/outputs/apk/debug/app-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shield-card-aab
+          path: ShieldCard/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: ignore
