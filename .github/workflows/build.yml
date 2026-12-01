@@ -59,6 +59,12 @@ jobs:
             echo "No KEYSTORE_BASE64 secret: skipping the bundle"
             exit 0
           fi
+          for v in KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then
+              echo "::error::Missing secret $v. The bundle would not be signed."
+              exit 1
+            fi
+          done
           set -o pipefail
           if ! echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks" 2>/dev/null; then
             echo "::error::KEYSTORE_BASE64 is not valid. Copy the WHOLE text of upload.jks.b64.txt into the secret."
@@ -66,6 +72,13 @@ jobs:
           fi
           export KEYSTORE_FILE="$RUNNER_TEMP/upload.jks"
           gradle bundleRelease -Pvc=${{ github.run_number }} --no-daemon --console=plain 2>&1 | tee -a ../build.log
+          AAB=app/build/outputs/bundle/release/app-release.aab
+          if ! jarsigner -verify "$AAB" 2>&1 | grep -q "jar verified"; then
+            echo "::error::The bundle is NOT signed. Check the four signing secrets, then run again."
+            rm -f "$AAB"
+            exit 1
+          fi
+          echo "Bundle is signed."
 
       - name: Show the build errors
         if: failure()
