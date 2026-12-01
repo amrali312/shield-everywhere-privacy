@@ -73,6 +73,16 @@ jobs:
           export KEYSTORE_FILE="$RUNNER_TEMP/upload.jks"
           gradle bundleRelease -Pvc=${{ github.run_number }} --no-daemon --console=plain 2>&1 | tee -a ../build.log
           AAB=app/build/outputs/bundle/release/app-release.aab
+          if [ ! -f "$AAB" ]; then
+            echo "::error::The bundle file was not produced."
+            exit 1
+          fi
+          # Sign the bundle explicitly with the upload key (does not depend on Gradle signing).
+          if ! jarsigner -keystore "$KEYSTORE_FILE" -storepass "$KEYSTORE_PASSWORD" -keypass "$KEY_PASSWORD" \
+               -sigalg SHA256withRSA -digestalg SHA-256 "$AAB" "$KEY_ALIAS" > "$RUNNER_TEMP/sign.txt" 2>&1; then
+            echo "::error::Signing failed: $(tail -3 "$RUNNER_TEMP/sign.txt" | tr '\n' ' ')"
+            exit 1
+          fi
           CHECK=$(jarsigner -verify "$AAB" 2>&1 || true)
           printf '%s\n' "$CHECK" | head -5 || true
           if grep -q "jar verified" <<< "$CHECK"; then
