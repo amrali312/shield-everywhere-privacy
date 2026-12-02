@@ -9,8 +9,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip the project
-        run: unzip -q "$(ls *.zip | head -n 1)"
+      - name: Unzip the project and check it is the newest version
+        run: |
+          N=$(ls *.zip 2>/dev/null | wc -l)
+          if [ "$N" -ne 1 ]; then
+            echo "::error::The repository must contain exactly ONE zip file but has $N. Delete the old zip files."
+            ls *.zip || true
+            exit 1
+          fi
+          unzip -q *.zip
+          grep -E "targetSdk|applicationId" ShieldCard/app/build.gradle
+          if ! grep -q "targetSdk 36" ShieldCard/app/build.gradle; then
+            echo "::error::This zip is an OLD version (not Android 16). Upload the newest ShieldCard_Android_Project.zip."
+            exit 1
+          fi
 
       - name: Check APP_KEY secret
         env:
